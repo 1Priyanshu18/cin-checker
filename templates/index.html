@@ -1,58 +1,160 @@
+{%- macro icon(name) -%}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  {%- if name == "valid" %}<path d="M5 12.5l4.5 4.5L19 7.5"/>
+  {%- elif name == "problem" %}<path d="M7 7l10 10M17 7L7 17"/>
+  {%- elif name == "duplicate" %}<path d="M6 9.5h12M6 14.5h12"/>
+  {%- else %}<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>
+  {%- endif -%}
+</svg>
+{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>CIN / LLPIN Checker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIN &amp; LLPIN Checker</title>
+  <meta name="description" content="Check the format of Indian CINs and LLPINs and see what each one says: listed or unlisted, state, year of incorporation and company type.">
+  <link rel="preload" href="/static/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <h1>CIN / LLPIN Checker</h1>
-  <p>Paste CINs and LLPINs, one per line. This checks the format only. It does not confirm that a company exists or is active.</p>
-  <form method="post">
-    <textarea name="text" rows="10" cols="40">{{ text }}</textarea>
-    <br>
-    <button type="submit">Check</button>
-  </form>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="product-name" href="/">CIN &amp; LLPIN Checker</a>
+      <span class="pill">Free tool</span>
+    </div>
+  </header>
 
-  {% if results is not none %}
-    {% if not results %}
-      <p>Paste at least one CIN or LLPIN.</p>
-    {% else %}
-      <table border="1" cellpadding="4">
-        <tr>
-          <th>#</th>
-          <th>Input</th>
-          <th>Result</th>
-          <th>Company or LLP</th>
-          <th>Listed</th>
-          <th>State</th>
-          <th>Year</th>
-          <th>Company type</th>
-          <th>Problems and notes</th>
-        </tr>
-        {% for r in results %}
-          <tr>
-            <td>{{ loop.index }}</td>
-            <td>
-              {{ r.input }}
-              {% if r.cleaned != r.input %}<div>Read as: {{ r.cleaned }}</div>{% endif %}
-            </td>
-            <td>{{ r.status }}</td>
-            <td>{{ r.kind or "-" }}</td>
-            <td>{{ r.listing or "-" }}</td>
-            <td>{{ r.state or "-" }}</td>
-            <td>{{ r.year or "-" }}</td>
-            <td>{{ r.company_type or "-" }}</td>
-            <td>
-              {% for e in r.errors %}<div>{{ e }}</div>{% endfor %}
-              {% if r.suggestion %}<div>Did you mean {{ r.suggestion }}?</div>{% endif %}
-              {% if r.duplicate_of %}<div>Same as row {{ r.duplicate_of }}.</div>{% endif %}
-              {% for n in r.notes %}<div>{{ n }}</div>{% endfor %}
-            </td>
-          </tr>
-        {% endfor %}
-      </table>
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Check any CIN or <span class="accent">LLPIN.</span></h1>
+        <p class="lead">Paste company and LLP numbers to see if each one is written correctly, and what it tells you: listed or unlisted, state, year and company type.</p>
+
+        <form class="checker{% if error %} has-error{% endif %}" id="checker" method="post" action="/#results">
+          <div class="checker-head">
+            <label for="ids">Paste CINs or LLPINs, one per line</label>
+            <span class="limit">Up to {{ max_lines }}</span>
+          </div>
+          <textarea id="ids" name="text" rows="6" required spellcheck="false" autocomplete="off" autocapitalize="characters"
+            placeholder="L17110MH1973PLC019786&#10;AAA-1234"
+            {% if error %}aria-invalid="true" aria-describedby="ids-error"{% endif %}>{{ text }}</textarea>
+          <div class="checker-foot">
+            {% if error %}
+              <p class="form-error" id="ids-error" role="alert">{{ icon("problem") }} {{ error }}</p>
+            {% endif %}
+            <button class="button" type="submit">Check</button>
+          </div>
+        </form>
+
+        <p class="try">
+          <span>Try</span>
+          <button class="chip" type="submit" form="checker" name="example" value="1" formnovalidate>A mix of valid and tricky IDs</button>
+          {% if text %}<a class="chip" href="/">Clear</a>{% endif %}
+        </p>
+
+        <p class="disclaimer">{{ icon("info") }} Format check only. It doesn't confirm that a company exists or is active.</p>
+      </div>
+    </section>
+
+    {% if results %}
+      {% set valid = results | selectattr("category", "equalto", "valid") | list | length %}
+      {% set problems = results | selectattr("category", "equalto", "problem") | list | length %}
+      {% set duplicates = results | selectattr("category", "equalto", "duplicate") | list | length %}
+      {% set others = results | selectattr("category", "equalto", "info") | list | length %}
+      <section class="results" id="results" aria-labelledby="results-title">
+        <div class="wrap">
+          <div class="summary">
+            <h2 id="results-title">{{ results | length }} checked</h2>
+            <ul class="counts">
+              <li class="count valid">{{ icon("valid") }} <strong>{{ valid }}</strong> valid</li>
+              <li class="count problem">{{ icon("problem") }} <strong>{{ problems }}</strong> with problems</li>
+              {% if duplicates %}<li class="count duplicate">{{ icon("duplicate") }} <strong>{{ duplicates }}</strong> {{ "duplicate" if duplicates == 1 else "duplicates" }}</li>{% endif %}
+              {% if others %}<li class="count info">{{ icon("info") }} <strong>{{ others }}</strong> not a CIN or LLPIN</li>{% endif %}
+            </ul>
+            {% if valid and valid < results | length %}
+              <label class="filter"><input type="checkbox" id="only-problems"> Show only problems</label>
+            {% endif %}
+          </div>
+
+          {% if unchecked %}
+            <p class="notice">{{ icon("info") }} Checked the first {{ max_lines }} lines. {{ unchecked }} more {{ "wasn't" if unchecked == 1 else "weren't" }} checked.</p>
+          {% endif %}
+
+          <ol class="cards">
+            {% for r in results %}
+              <li class="card {{ r.category }}">
+                <div class="card-head">
+                  <span class="row-number">{{ loop.index }}</span>
+                  <span class="badge {{ r.category }}">
+                    {{ icon(r.category) }}
+                    {%- if r.category == "valid" %} Valid
+                    {%- elif r.category == "problem" %} {{ r.errors | length }} {{ "problem" if r.errors | length == 1 else "problems" }}
+                    {%- else %} {{ r.status }}
+                    {%- endif %}
+                  </span>
+                  {% if r.kind %}<span class="kind">{{ r.kind }}</span>{% endif %}
+                </div>
+
+                {% if r.category == "duplicate" %}
+                  <p class="id-text">{{ r.cleaned }}</p>
+                {% else %}
+                  {% if r.parts %}
+                    <ol class="parts" aria-label="Parts of {{ r.cleaned }}">
+                      {% for p in r.parts %}
+                        <li class="part{% if p.error_numbers %} wrong{% endif %}">
+                          <span class="part-value">{{ p.value }}</span>
+                          <span class="part-label">{{ p.label }}</span>
+                          {% if p.error_numbers %}
+                            <span class="part-markers">
+                              {% for n in p.error_numbers %}<span class="marker"><span class="visually-hidden">problem </span>{{ n }}</span>{% endfor %}
+                            </span>
+                          {% endif %}
+                        </li>
+                      {% endfor %}
+                    </ol>
+                  {% elif r.kind %}
+                    <p class="id-text">{{ r.cleaned | truncate(60, true, "…", 0) }}</p>
+                  {% endif %}
+
+                  {% if not r.kind or r.cleaned != r.input %}
+                    <p class="entered">You entered: <span>{{ r.input | truncate(60, true, "…", 0) }}</span></p>
+                  {% endif %}
+
+                  {% if r.errors %}
+                    <ol class="errors">
+                      {% for e in r.errors %}
+                        <li>
+                          {% if r.parts %}<span class="marker" aria-hidden="true">{{ loop.index }}</span>{% else %}{{ icon("problem") }}{% endif %}
+                          <span>{{ e }}</span>
+                        </li>
+                      {% endfor %}
+                    </ol>
+                  {% endif %}
+
+                  {% if r.suggestion %}
+                    <p class="suggestion">Did you mean <span class="mono">{{ r.suggestion }}</span>?</p>
+                  {% endif %}
+
+                  {% if r.parts %}
+                    {% if r.kind == "LLP" %}
+                      {% set details = ["Unlisted", r.company_type, "State and year aren't part of an LLPIN"] %}
+                    {% else %}
+                      {% set details = [r.listing, r.state, ("Incorporated " ~ r.year) if r.year else "", r.company_type] | select | list %}
+                    {% endif %}
+                    {% if details %}<p class="details">{{ details | join(" · ") }}</p>{% endif %}
+                  {% endif %}
+
+                  {% for n in r.notes %}
+                    <p class="note">{{ icon("info") }} <span>{{ n }}</span></p>
+                  {% endfor %}
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ol>
+        </div>
+      </section>
     {% endif %}
-  {% endif %}
+  </main>
 </body>
 </html>

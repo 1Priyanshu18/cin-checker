@@ -1,6 +1,6 @@
 from datetime import date
 
-from validator import check_line, check_list
+from validator import MAX_LINES, check_line, check_list
 
 
 def test_brief_cin_example():
@@ -24,24 +24,21 @@ def test_brief_llpin_example():
     assert r.year == "Not part of an LLPIN"
 
 
-def test_lowercase_and_spaces_are_cleaned_with_a_note():
+def test_lowercase_and_spaces_are_cleaned_without_notes():
     r = check_line("  l17110 mh1973plc019786 ")
     assert r.status == "Valid"
     assert r.cleaned == "L17110MH1973PLC019786"
-    assert "Removed spaces." in r.notes
-    assert "Changed to capital letters." in r.notes
+    assert r.notes == []
 
 
 def test_llpin_without_hyphen_or_with_long_dash():
     no_hyphen = check_line("aab1234")
     assert no_hyphen.status == "Valid"
     assert no_hyphen.cleaned == "AAB-1234"
-    assert "Added the hyphen after the third character." in no_hyphen.notes
 
     en_dash = check_line("AAB\u20131234")
     assert en_dash.status == "Valid"
     assert en_dash.cleaned == "AAB-1234"
-    assert "Replaced a long dash with a normal hyphen." in en_dash.notes
 
 
 def test_letter_o_instead_of_zero_is_not_fixed_silently():
@@ -138,7 +135,10 @@ def test_wrong_length():
 
 
 def test_list_skips_blank_lines_keeps_order_and_marks_duplicates():
-    results = check_list("AAA-1234\n\n  \nL17110MH1973PLC019786\r\naaa1234\n")
+    results, unchecked = check_list(
+        "AAA-1234\n\n  \nL17110MH1973PLC019786\r\naaa1234\n"
+    )
+    assert unchecked == 0
     assert [r.input for r in results] == [
         "AAA-1234",
         "L17110MH1973PLC019786",
@@ -146,30 +146,32 @@ def test_list_skips_blank_lines_keeps_order_and_marks_duplicates():
     ]
     assert results[0].duplicate_of is None
     assert results[2].duplicate_of == 1
+    assert results[2].status == "Same as row 1"
+    assert results[2].category == "duplicate"
 
 
-def test_invisible_characters_are_removed_with_a_note():
+def test_invisible_characters_are_removed():
     for invisible in ["\ufeff", "\u200b", "\u200d", "\u2060", "\u00ad"]:
         r = check_line(f"{invisible}L17110MH1973PLC0{invisible}19786")
         assert r.status == "Valid", repr(invisible)
         assert r.cleaned == "L17110MH1973PLC019786"
-        assert "Removed invisible characters that came with the copied text." in r.notes
+        assert r.input == "L17110MH1973PLC019786"
 
 
 def test_line_with_only_invisible_characters_is_skipped():
-    assert len(check_list("\ufeff\nAAA-1234\n\u200b")) == 1
+    results, _ = check_list("\ufeff\nAAA-1234\n\u200b")
+    assert len(results) == 1
 
 
-def test_label_and_trailing_punctuation_are_removed_with_notes():
+def test_label_and_trailing_punctuation_are_removed():
     r = check_line("CIN: L17110MH1973PLC019786,")
     assert r.status == "Valid"
-    assert "Removed the 'CIN:' label." in r.notes
-    assert "Removed punctuation at the end." in r.notes
+    assert r.cleaned == "L17110MH1973PLC019786"
+    assert r.notes == []
 
     r = check_line("llpin : aaa-1234 ;.")
     assert r.status == "Valid"
     assert r.cleaned == "AAA-1234"
-    assert "Removed the 'LLPIN:' label." in r.notes
 
 
 def test_wrong_length_messages_always_give_the_count():
@@ -203,12 +205,77 @@ def test_hints_only_when_a_part_is_mostly_right():
     assert year_typo.suggestion == "L17110MH2010PLC019786"
 
 
-def test_page_shows_cleaned_value_when_it_differs():
+def test_cin_is_split_into_labelled_parts():
+    r = check_line("L17110MH1973PLC019786")
+    assert [(p.label, p.value) for p in r.parts] == [
+        ("Listing", "L"),
+        ("Industry", "17110"),
+        ("State", "MH"),
+        ("Year", "1973"),
+        ("Type", "PLC"),
+        ("Reg. no.", "019786"),
+    ]
+    assert all(p.error_numbers == [] for p in r.parts)
+
+    llpin = check_line("AAA-1234")
+    assert [(p.label, p.value) for p in llpin.parts] == [
+        ("Letters", "AAA"),
+        ("Number", "1234"),
+    ]
+
+
+def test_errors_are_numbered_on_the_parts_they_are_about():
+    r = check_line("L17110XX1973PTCO19786")
+    parts = {p.label: p.error_numbers for p in r.parts}
+    assert "'XX'" in r.errors[parts["State"][0] - 1]
+    assert "Registration number" in r.errors[parts["Reg. no."][0] - 1]
+    # The listed-but-private error points at both the listing and the type.
+    combined = parts["Listing"][0]
+    assert parts["Type"] == [combined]
+    assert "private company type" in r.errors[combined - 1]
+    assert parts["Industry"] == [] and parts["Year"] == []
+
+
+def test_wrong_length_sets_kind_only_when_it_looks_like_an_id():
+    assert check_line("L17110MH1973PLC01978").kind == "Company"
+    assert check_line("AAA-12345").kind == "LLP"
+    assert check_line("Reliance Industries").kind == ""
+
+
+def test_categories():
+    assert check_line("AAA-1234").category == "valid"
+    assert check_line("AAA-0000").category == "problem"
+    assert check_line("F06840").category == "info"
+
+
+def test_only_the_first_max_lines_are_checked():
+    results, unchecked = check_list("\n".join(["AAA-1234"] * (MAX_LINES + 7)))
+    assert len(results) == MAX_LINES
+    assert unchecked == 7
+
+
+def render_page(text):
     from main import templates
 
-    page = templates.get_template("index.html")
-    html = page.render(text="", results=check_list("cin: l17110mh1973plc019786"))
-    assert "Read as: L17110MH1973PLC019786" in html
+    results, unchecked = check_list(text)
+    return templates.get_template("index.html").render(
+        text=text, results=results, unchecked=unchecked, max_lines=MAX_LINES, error=""
+    )
 
-    html = page.render(text="", results=check_list("AAA-1234"))
-    assert "Read as" not in html
+
+def test_page_shows_what_was_entered_only_when_useful():
+    html = render_page("cin: l17110mh1973plc019786")
+    assert "You entered: <span>cin: l17110mh1973plc019786</span>" in html
+
+    assert "You entered" not in render_page("L17110MH1973PLC019786")
+
+    html = render_page("Reliance Industries")
+    assert "You entered: <span>Reliance Industries</span>" in html
+    assert "RELIANCEINDUSTRIES" not in html
+
+
+def test_page_marks_duplicates_and_hides_cleaning_notes():
+    html = render_page("AAA-1234\naaa1234")
+    assert "Same as row 1" in html
+    assert 'class="card duplicate"' in html
+    assert "Removed" not in html and "Added the hyphen" not in html

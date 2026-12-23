@@ -78,7 +78,29 @@ DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
 LOOKS_LIKE_DIGIT = {"O": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "B": "8"}
 LOOKS_LIKE_LETTER = {"0": "O", "1": "I", "2": "Z", "5": "S", "8": "B"}
 
+
 NOT_IN_LLPIN = "Not part of an LLPIN"
+MAX_LINES = 500
+
+# Label, first position, last position.
+CIN_PARTS = [
+    ("Listing", 1, 1),
+    ("Industry", 2, 6),
+    ("State", 7, 8),
+    ("Year", 9, 12),
+    ("Type", 13, 15),
+    ("Reg. no.", 16, 21),
+]
+LLPIN_PARTS = [("Letters", 1, 3), ("Number", 5, 8)]
+
+
+@dataclass
+class Part:
+    label: str
+    value: str
+    start: int
+    end: int
+    error_numbers: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -87,6 +109,7 @@ class Result:
     cleaned: str = ""
     kind: str = ""
     status: str = "Invalid"
+    parts: list[Part] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     listing: str = ""
@@ -96,26 +119,36 @@ class Result:
     suggestion: str = ""
     duplicate_of: int | None = None
 
+    @property
+    def category(self) -> str:
+        if self.duplicate_of:
+            return "duplicate"
+        if self.status == "Valid":
+            return "valid"
+        if self.errors:
+            return "problem"
+        return "info"
 
-def check_list(text: str) -> list[Result]:
-    """Check every non-blank line, in order, and mark repeats of an earlier line."""
+
+def check_list(text: str) -> tuple[list[Result], int]:
+    """Check the first MAX_LINES non-blank lines in order; also return how many were left unchecked."""
+    lines = [line for line in text.splitlines() if clean(line)]
     results = []
     first_row = {}
-    for line in text.splitlines():
-        if not clean(line)[0]:
-            continue
+    for line in lines[:MAX_LINES]:
         result = check_line(line)
         if result.cleaned in first_row:
             result.duplicate_of = first_row[result.cleaned]
+            result.status = f"Same as row {result.duplicate_of}"
         else:
             first_row[result.cleaned] = len(results) + 1
         results.append(result)
-    return results
+    return results, len(lines) - len(results)
 
 
 def check_line(line: str) -> Result:
-    text, notes = clean(line)
-    result = Result(input=line.strip(), cleaned=text, notes=notes)
+    text = clean(line)
+    result = Result(input=remove_invisible(line).strip(), cleaned=text)
 
     if re.fullmatch(r"F\d{5}", text):
         result.kind = "Foreign company"
@@ -138,18 +171,12 @@ def check_line(line: str) -> Result:
     compact = text.replace("-", "")
     if len(compact) == 7:
         result.cleaned = compact[:3] + "-" + compact[3:]
-        if "-" not in text:
-            result.notes.append("Added the hyphen after the third character.")
-        elif text != result.cleaned:
-            result.notes.append("Moved the hyphen to after the third character.")
         fixes = check_llpin(result)
     elif len(compact) == 21:
         result.cleaned = compact
-        if "-" in text:
-            result.notes.append("Removed hyphens.")
         fixes = check_cin(result)
     else:
-        result.errors.append(length_error(text))
+        check_length(result, text)
         return result
 
     if not result.errors:
@@ -164,44 +191,32 @@ def check_line(line: str) -> Result:
     return result
 
 
-def clean(line: str) -> tuple[str, list[str]]:
-    notes = []
+def remove_invisible(text: str) -> str:
     # Category Cf covers zero-width spaces, byte-order marks, soft hyphens and similar.
-    text = "".join(char for char in line if unicodedata.category(char) != "Cf")
-    if text != line:
-        notes.append("Removed invisible characters that came with the copied text.")
-    text = text.strip()
+    return "".join(char for char in text if unicodedata.category(char) != "Cf")
 
+
+def clean(line: str) -> str:
+    text = remove_invisible(line).strip()
     label = re.match(r"(CIN|LLPIN)\s*:\s*", text, re.IGNORECASE)
     if label:
         text = text[label.end() :]
-        notes.append(f"Removed the '{label.group(1).upper()}:' label.")
-
-    without_punctuation = text.rstrip(",;. ")
-    if without_punctuation != text.rstrip():
-        notes.append("Removed punctuation at the end.")
-    text = without_punctuation
-
-    if any(char.isspace() for char in text):
-        text = "".join(text.split())
-        notes.append("Removed spaces.")
-    if any(dash in text for dash in DASHES):
-        for dash in DASHES:
-            text = text.replace(dash, "-")
-        notes.append("Replaced a long dash with a normal hyphen.")
-    if text != text.upper():
-        text = text.upper()
-        notes.append("Changed to capital letters.")
-    return text, notes
+    text = text.rstrip(",;. ")
+    text = "".join(text.split())
+    for dash in DASHES:
+        text = text.replace(dash, "-")
+    return text.upper()
 
 
-def length_error(text: str) -> str:
+def check_length(result: Result, text: str) -> None:
     compact = text.replace("-", "")
     if re.match(r"[LU][0-9]", text):
+        result.kind = "Company"
         message = (
             f"This looks like a CIN, but has {len(compact)} characters. A CIN has 21."
         )
     elif re.match(r"[A-Z]{3}[0-9-]", text):
+        result.kind = "LLP"
         message = (
             f"This looks like an LLPIN, but has {len(compact)} characters "
             "(not counting the hyphen). An LLPIN has 7: 3 letters and 4 digits, "
@@ -218,13 +233,29 @@ def length_error(text: str) -> str:
         message += (
             f" It also contains characters that are not letters or digits: {listed}."
         )
-    return message
+    result.errors.append(message)
+
+
+def split_into_parts(result: Result, layout: list[tuple[str, int, int]]) -> None:
+    result.parts = [
+        Part(label, result.cleaned[start - 1 : end], start, end)
+        for label, start, end in layout
+    ]
+
+
+def add_error(result: Result, message: str, *part_indexes: int) -> None:
+    """Record an error and number it on the parts it is about, so the page can link them."""
+    result.errors.append(message)
+    for index in part_indexes:
+        result.parts[index].error_numbers.append(len(result.errors))
 
 
 def check_cin(result: Result) -> dict[int, str]:
     """Fill in the details of a 21-character CIN and return suggested character fixes."""
     cin = result.cleaned
     result.kind = "Company"
+    split_into_parts(result, CIN_PARTS)
+    listing, industry, state, year, company_type, number = range(len(CIN_PARTS))
     fixes = {}
 
     if cin[0] == "L":
@@ -232,54 +263,70 @@ def check_cin(result: Result) -> dict[int, str]:
     elif cin[0] == "U":
         result.listing = "Unlisted"
     else:
-        result.errors.append(
-            f"Position 1 must be L (listed) or U (unlisted), but is '{cin[0]}'."
+        add_error(
+            result,
+            f"Position 1 must be L (listed) or U (unlisted), but is '{cin[0]}'.",
+            listing,
         )
 
-    check_chars(result, 2, 6, "Industry code", DIGITS, fixes)
+    check_chars(result, industry, "Industry code", DIGITS, fixes)
 
-    if check_chars(result, 7, 8, "State code", LETTERS, fixes):
+    if check_chars(result, state, "State code", LETTERS, fixes):
         code = cin[6:8]
         if code in STATES:
             result.state = STATES[code]
         else:
-            result.errors.append(
-                f"State code '{code}' (positions 7-8) is not a known state code."
+            add_error(
+                result,
+                f"State code '{code}' (positions 7-8) is not a known state code.",
+                state,
             )
 
-    if check_chars(result, 9, 12, "Year of incorporation", DIGITS, fixes):
-        year = int(cin[8:12])
-        if year < FIRST_YEAR:
-            result.errors.append(
-                f"Year of incorporation (positions 9-12) is {year}, "
-                f"but can't be earlier than {FIRST_YEAR}."
+    if check_chars(result, year, "Year of incorporation", DIGITS, fixes):
+        value = int(cin[8:12])
+        if value < FIRST_YEAR:
+            add_error(
+                result,
+                f"Year of incorporation (positions 9-12) is {value}, "
+                f"but can't be earlier than {FIRST_YEAR}.",
+                year,
             )
-        elif year > date.today().year:
-            result.errors.append(
-                f"Year of incorporation (positions 9-12) is {year}, which is in the future."
+        elif value > date.today().year:
+            add_error(
+                result,
+                f"Year of incorporation (positions 9-12) is {value}, "
+                "which is in the future.",
+                year,
             )
         else:
-            result.year = str(year)
+            result.year = str(value)
 
     type_code = cin[12:15]
-    if check_chars(result, 13, 15, "Company type", LETTERS, fixes):
+    if check_chars(result, company_type, "Company type", LETTERS, fixes):
         if type_code in COMPANY_TYPES:
             result.company_type = COMPANY_TYPES[type_code]
         else:
-            result.errors.append(
-                f"Company type '{type_code}' (positions 13-15) is not a known type."
+            add_error(
+                result,
+                f"Company type '{type_code}' (positions 13-15) is not a known type.",
+                company_type,
             )
 
     if (
-        check_chars(result, 16, 21, "Registration number", DIGITS, fixes)
+        check_chars(result, number, "Registration number", DIGITS, fixes)
         and cin[15:] == "000000"
     ):
-        result.errors.append("Registration number (positions 16-21) can't be 000000.")
+        add_error(
+            result, "Registration number (positions 16-21) can't be 000000.", number
+        )
 
     if cin[0] == "L" and type_code in PRIVATE_TYPES:
-        result.errors.append(
+        add_error(
+            result,
             f"It starts with L (listed), but {type_code} is a private company type. "
-            "Private companies can't list their shares, so their CIN starts with U."
+            "Private companies can't list their shares, so their CIN starts with U.",
+            listing,
+            company_type,
         )
 
     if type_code == "OPC" and result.year and int(result.year) < OPC_START_YEAR:
@@ -293,39 +340,43 @@ def check_cin(result: Result) -> dict[int, str]:
 
 def check_llpin(result: Result) -> dict[int, str]:
     """Fill in the details of an LLPIN and return suggested character fixes."""
-    llpin = result.cleaned
     result.kind = "LLP"
     result.listing = "Unlisted"
     result.state = NOT_IN_LLPIN
     result.year = NOT_IN_LLPIN
     result.company_type = "Limited liability partnership"
+    split_into_parts(result, LLPIN_PARTS)
+    letters, number = range(len(LLPIN_PARTS))
     fixes = {}
 
-    check_chars(result, 1, 3, "The first part", LETTERS, fixes)
+    check_chars(result, letters, "The first part", LETTERS, fixes)
     if (
-        check_chars(result, 5, 8, "The number part", DIGITS, fixes)
-        and llpin[4:] == "0000"
+        check_chars(result, number, "The number part", DIGITS, fixes)
+        and result.parts[number].value == "0000"
     ):
-        result.errors.append("The number part (positions 5-8) can't be 0000.")
+        add_error(result, "The number part (positions 5-8) can't be 0000.", number)
 
     return fixes
 
 
 def check_chars(
-    result: Result, start: int, end: int, name: str, allowed: str, fixes: dict
+    result: Result, part_index: int, name: str, allowed: str, fixes: dict
 ) -> bool:
-    """Check that positions start..end use only allowed characters; record an error and any lookalike fixes if not."""
-    value = result.cleaned[start - 1 : end]
-    wrong = sum(char not in allowed for char in value)
+    """Check that a part uses only allowed characters; record an error and any lookalike fixes if not."""
+    part = result.parts[part_index]
+    wrong = sum(char not in allowed for char in part.value)
     if not wrong:
         return True
 
     wanted = "digits" if allowed == DIGITS else "letters"
-    message = f"{name} (positions {start}-{end}) must be {len(value)} {wanted}, but is '{value}'."
+    message = (
+        f"{name} (positions {part.start}-{part.end}) must be "
+        f"{len(part.value)} {wanted}, but is '{part.value}'."
+    )
     lookalikes = LOOKS_LIKE_DIGIT if allowed == DIGITS else LOOKS_LIKE_LETTER
     # Lookalike hints are only useful when the part is mostly right.
-    mostly_right = wrong * 2 <= len(value)
-    for position, char in enumerate(value, start):
+    mostly_right = wrong * 2 <= len(part.value)
+    for position, char in enumerate(part.value, part.start):
         if mostly_right and char not in allowed and char in lookalikes:
             fixes[position] = lookalikes[char]
             found = "letter" if allowed == DIGITS else "digit"
@@ -333,5 +384,5 @@ def check_chars(
                 f" Position {position} is the {found} {char}; "
                 f"did you mean {lookalikes[char]}?"
             )
-    result.errors.append(message)
+    add_error(result, message, part_index)
     return False
