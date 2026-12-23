@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CIN / LLPIN Checker</title>
+</head>
+<body>
+  <h1>CIN / LLPIN Checker</h1>
+  <p>Paste CINs and LLPINs, one per line. This checks the format only. It does not confirm that a company exists or is active.</p>
+  <form method="post">
+    <textarea name="text" rows="10" cols="40">{{ text }}</textarea>
+    <br>
+    <button type="submit">Check</button>
+  </form>
+
+  {% if results is not none %}
+    {% if not results %}
+      <p>Paste at least one CIN or LLPIN.</p>
+    {% else %}
+      <table border="1" cellpadding="4">
+        <tr>
+          <th>#</th>
+          <th>Input</th>
+          <th>Result</th>
+          <th>Company or LLP</th>
+          <th>Listed</th>
+          <th>State</th>
+          <th>Year</th>
+          <th>Company type</th>
+          <th>Problems and notes</th>
+        </tr>
+        {% for r in results %}
+          <tr>
+            <td>{{ loop.index }}</td>
+            <td>
+              {{ r.input }}
+              {% if r.cleaned != r.input %}<div>Read as: {{ r.cleaned }}</div>{% endif %}
+            </td>
+            <td>{{ r.status }}</td>
+            <td>{{ r.kind or "-" }}</td>
+            <td>{{ r.listing or "-" }}</td>
+            <td>{{ r.state or "-" }}</td>
+            <td>{{ r.year or "-" }}</td>
+            <td>{{ r.company_type or "-" }}</td>
+            <td>
+              {% for e in r.errors %}<div>{{ e }}</div>{% endfor %}
+              {% if r.suggestion %}<div>Did you mean {{ r.suggestion }}?</div>{% endif %}
+              {% if r.duplicate_of %}<div>Same as row {{ r.duplicate_of }}.</div>{% endif %}
+              {% for n in r.notes %}<div>{{ n }}</div>{% endfor %}
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+  {% endif %}
+</body>
+</html>
