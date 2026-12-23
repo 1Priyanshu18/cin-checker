@@ -1,12 +1,16 @@
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from validator import check_list
 
+HERE = Path(__file__).parent
+
 app = FastAPI()
-templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+templates = Jinja2Templates(directory=HERE / "templates")
 
 
 @app.get("/")
