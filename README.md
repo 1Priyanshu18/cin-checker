@@ -52,7 +52,3 @@ It never changes an actual character. If you type the letter O where a digit bel
 ## What a format check can't prove
 
 There's no checksum in a CIN or LLPIN, so a made-up number in the right format passes. This page can't tell you whether the company exists, whether it's active, or whether a CIN has since been replaced by a newer one. Only the MCA registry can.
-
-## How I built it
-
-I wrote this with an AI assistant. The conversations are in [ai-chats/](ai-chats/).
