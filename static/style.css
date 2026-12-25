@@ -230,14 +230,8 @@ h1 {
   background: var(--purple-dark);
 }
 
-.try {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
+.clear-row {
   margin: 22px 0 0;
-  color: var(--muted);
 }
 
 .chip {
@@ -257,12 +251,6 @@ h1 {
 .chip:hover {
   border-color: var(--purple);
   color: var(--purple-dark);
-}
-
-.disclaimer {
-  margin: 18px 0 0;
-  font-size: 0.95rem;
-  color: var(--muted);
 }
 
 /* Results */

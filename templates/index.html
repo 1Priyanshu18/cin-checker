@@ -31,7 +31,7 @@
         <h1>Check any CIN or <span class="accent">LLPIN.</span></h1>
         <p class="lead">Paste company and LLP numbers to see if each one is written correctly, and what it tells you: listed or unlisted, state, year and company type.</p>
 
-        <form class="checker{% if error %} has-error{% endif %}" id="checker" method="post" action="/#results">
+        <form class="checker{% if error %} has-error{% endif %}" method="post" action="/#results">
           <div class="checker-head">
             <label for="ids">Paste CINs or LLPINs, one per line</label>
             <span class="limit">Up to {{ max_lines }}</span>
@@ -47,13 +47,7 @@
           </div>
         </form>
 
-        <p class="try">
-          <span>Try</span>
-          <button class="chip" type="submit" form="checker" name="example" value="1" formnovalidate>A mix of valid and tricky IDs</button>
-          {% if text %}<a class="chip" href="/">Clear</a>{% endif %}
-        </p>
-
-        <p class="disclaimer">{{ icon("info") }} Format check only. It doesn't confirm that a company exists or is active.</p>
+        {% if text %}<p class="clear-row"><a class="chip" href="/">Clear</a></p>{% endif %}
       </div>
     </section>
 

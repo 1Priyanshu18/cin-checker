@@ -8,19 +8,6 @@ from validator import MAX_LINES, check_list
 
 HERE = Path(__file__).parent
 
-# A mix of valid IDs and the mistakes the checker catches.
-EXAMPLES = """\
-L17110MH1973PLC019786
-AAA-1234
-L85195TG1984PLC004507
-cin: u74999dl2010opc123456
-L17110MH1973PLCO19786
-L72200KA2015PTC081234
-aab1234
-F06840
-Reliance Industries
-L17110MH1973PLC019786"""
-
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -46,9 +33,7 @@ def show_form(request: Request):
 
 
 @app.post("/")
-def check(request: Request, text: str = Form(""), example: str = Form("")):
-    if example:
-        text = EXAMPLES
+def check(request: Request, text: str = Form("")):
     results, unchecked = check_list(text)
     if not results:
         return render(request, text, error="Paste at least one CIN or LLPIN.")
