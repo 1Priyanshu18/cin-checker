@@ -52,3 +52,7 @@ It never changes an actual character. If you type the letter O where a digit bel
 ## What a format check can't prove
 
 There's no checksum in a CIN or LLPIN, so a made-up number in the right format passes. This page can't tell you whether the company exists, whether it's active, or whether a CIN has since been replaced by a newer one. Only the MCA registry can.
+
+## AI chats
+
+I built this with Claude Code in VS Code. Claude Code has no share link, so the full, unedited session is exported with /export here: [ai-chats/claude-code-session.md](ai-chats/claude-code-session.md)
